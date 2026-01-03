@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sornodod Call</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h1>Sornodod Call</h1>
+        <div class="input-group">
+            <input type="text" id="userName" placeholder="What is your name?" autocomplete="off">
+        </div>
+        <div>
+            <button onclick="setName()">Enter</button>
+        </div>
+        <div id="permissionStatus" style="margin-top: 20px; display: none;">
+            <p>Requesting permissions...</p>
+            <div class="permission-item">
+                <span id="micStatus">Microphone: waiting...</span>
+            </div>
+            <div class="permission-item">
+                <span id="cameraStatus">Camera: waiting...</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        async function requestPermissions() {
+            const statusDiv = document.getElementById('permissionStatus');
+            statusDiv.style.display = 'block';
+            
+            try {
+                const audioStream = await navigator.mediaDevices.getUserMedia({ 
+                    audio: true,
+                    video: false
+                });
+                
+                document.getElementById('micStatus').innerHTML = 'Microphone: <span style="color: green;">permitted</span>';
+                audioStream.getTracks().forEach(track => track.stop());
+                
+                const videoStream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: true
+                });
+                
+                document.getElementById('cameraStatus').innerHTML = 'Camera: <span style="color: green;">permitted</span>';
+                videoStream.getTracks().forEach(track => track.stop());
+                
+                return true;
+                
+            } catch (err) {
+                alert('Error: ' + err.message);
+                return false;
+            }
+        }
+
+        async function setName() {
+            const name = document.getElementById('userName').value.trim();
+            if (!name) {
+                alert('Please enter name');
+                return;
+            }
+
+            document.getElementById('permissionStatus').style.display = 'block';
+            document.getElementById('micStatus').innerHTML = 'Microphone: request...';
+            document.getElementById('cameraStatus').innerHTML = 'Camera: request...';
+
+            const hasPermissions = await requestPermissions();
+            
+            if (!hasPermissions) {
+                document.getElementById('permissionStatus').style.display = 'none';
+                return;
+            }
+
+            const response = await fetch('/set_name', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: 'name=' + encodeURIComponent(name)
+            });
+
+            const data = await response.json();
+            
+            if (data.success) {
+                window.location.href = '/lobby';
+            } else {
+                alert('Error: ' + data.error);
+                document.getElementById('permissionStatus').style.display = 'none';
+            }
+        }
+
+        document.getElementById('userName').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                setName();
+            }
+        });
+    </script>
+</body>
+</html>

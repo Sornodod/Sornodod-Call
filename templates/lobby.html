@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sornodod Call - Lobby</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        .lobby-container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            padding: 2rem;
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+        .user-info {
+            background: #f8f9fa;
+            padding: 1rem;
+            border-radius: 5px;
+            margin-bottom: 2rem;
+        }
+        .actions {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+        .btn {
+            padding: 1rem;
+            border: none;
+            border-radius: 5px;
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: all 0.3s;
+            text-align: center;
+            text-decoration: none;
+            color: white;
+            display: block;
+        }
+        .btn-create {
+            background: #48bb78;
+        }
+        .btn-create:hover {
+            background: #38a169;
+        }
+        .btn-join {
+            background: #4299e1;
+        }
+        .btn-join:hover {
+            background: #3182ce;
+        }
+        .join-form {
+            display: none;
+            margin-top: 1rem;
+            padding: 1rem;
+            background: #f8f9fa;
+            border-radius: 5px;
+        }
+        input {
+            padding: 0.8rem;
+            width: 100%;
+            border: 2px solid #ddd;
+            border-radius: 5px;
+            font-size: 1rem;
+            box-sizing: border-box;
+        }
+        .btn-back {
+            background: #718096;
+            margin-top: 1rem;
+        }
+        .btn-back:hover {
+            background: #4a5568;
+        }
+    </style>
+</head>
+<body>
+    <div class="lobby-container">
+        <h1>Sornodod Call</h1>
+        
+        <div class="user-info">
+            <h3>Hello, {{ user_name }}!</h3>
+            <p>Choose action:</p>
+        </div>
+        
+        <div class="actions">
+            <a href="/create_room" class="btn btn-create">Create Room</a>
+            
+            <button onclick="showJoinForm()" class="btn btn-join">Join Room</button>
+            
+            <div id="joinForm" class="join-form">
+                <input type="text" id="roomIdInput" placeholder="Enter room ID" required autocomplete="off">
+                <button onclick="joinRoom()" class="btn btn-join" style="margin-top: 10px;">Join</button>
+                <button onclick="hideJoinForm()" class="btn btn-back">Back</button>
+            </div>
+        </div>
+        
+        <a href="/" class="btn btn-back">Exit</a>
+    </div>
+
+    <script>
+        function showJoinForm() {
+            document.getElementById('joinForm').style.display = 'block';
+        }
+        
+        function hideJoinForm() {
+            document.getElementById('joinForm').style.display = 'none';
+        }
+        
+        function joinRoom() {
+            const roomId = document.getElementById('roomIdInput').value.trim();
+            if (!roomId) {
+                alert('Enter room ID');
+                return;
+            }
+            
+            fetch('/join_room', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: 'room_id=' + encodeURIComponent(roomId)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    window.location.href = data.redirect;
+                } else {
+                    alert('Error: ' + data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Connection error');
+            });
+        }
+        
+        document.getElementById('roomIdInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                joinRoom();
+            }
+        });
+    </script>
+</body>
+</html>

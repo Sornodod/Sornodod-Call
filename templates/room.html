@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sornodod Call - Room {{ room_id }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script src="https://cdn.socket.io/4.5.0/socket.io.min.js"></script>
+    <style>
+        .room-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .room-header {
+            background: #f8f9fa;
+            padding: 1rem;
+            border-radius: 5px;
+            margin-bottom: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .room-id {
+            font-family: monospace;
+            background: #e2e8f0;
+            padding: 0.5rem 1rem;
+            border-radius: 5px;
+        }
+        .participants-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 20px;
+            margin-bottom: 100px;
+        }
+        .participant-card {
+            background: white;
+            border: 3px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 15px;
+            transition: all 0.3s;
+            cursor: pointer;
+            position: relative;
+        }
+        .participant-card.speaking {
+            border-color: #48bb78;
+            box-shadow: 0 0 20px rgba(72, 187, 120, 0.7);
+        }
+        .participant-card.muted {
+            opacity: 0.7;
+        }
+        .participant-card.fullscreen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1000;
+            background: black;
+        }
+        .video-container {
+            width: 100%;
+            height: 200px;
+            background: #1a202c;
+            border-radius: 5px;
+            overflow: hidden;
+            margin-bottom: 10px;
+            position: relative;
+        }
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .speaking-indicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #48bb78;
+            display: none;
+            animation: pulse 1.5s infinite;
+        }
+        .speaking-indicator.active {
+            display: block;
+        }
+        @keyframes pulse {
+            0% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.2); opacity: 0.7; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .participant-info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .participant-name {
+            font-weight: bold;
+            font-size: 1.1rem;
+        }
+        .participant-status {
+            font-size: 0.8rem;
+            color: #718096;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .status-icon {
+            font-size: 1.2rem;
+        }
+        .mic-muted {
+            color: #e53e3e;
+        }
+        .mic-active {
+            color: #48bb78;
+        }
+        .controls {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: white;
+            padding: 15px 25px;
+            border-radius: 10px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            display: flex;
+            gap: 15px;
+            z-index: 1001;
+        }
+        .control-btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: bold;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .btn-mute {
+            background: #4299e1;
+            color: white;
+        }
+        .btn-mute:hover {
+            background: #3182ce;
+        }
+        .btn-mute.active {
+            background: #e53e3e;
+        }
+        .btn-screen {
+            background: #38a169;
+            color: white;
+        }
+        .btn-screen:hover {
+            background: #2f855a;
+        }
+        .btn-screen.active {
+            background: #2b6cb0;
+        }
+        .btn-exit {
+            background: #e53e3e;
+            color: white;
+        }
+        .btn-exit:hover {
+            background: #c53030;
+        }
+    </style>
+</head>
+<body>
+    <div class="room-container">
+        <div class="room-header">
+            <div>
+                <h2>Room: <span class="room-id">{{ room_id }}</span></h2>
+                <p>You: {{ user_name }}</p>
+            </div>
+            <div>
+                <button onclick="copyRoomId()" class="control-btn" style="background: #718096;">
+                    Copy ID
+                </button>
+            </div>
+        </div>
+        
+        <div class="participants-grid" id="participantsGrid"></div>
+        
+        <div class="controls">
+            <button id="muteBtn" class="control-btn btn-mute" onclick="toggleMute()">
+                <span id="muteIcon">Mic</span>
+                <span id="muteText">Enable Mic</span>
+            </button>
+            <button id="screenBtn" class="control-btn btn-screen" onclick="toggleScreenShare()">
+                <span id="screenIcon">Screen</span>
+                <span id="screenText">Share Screen</span>
+            </button>
+            <button class="control-btn btn-exit" onclick="leaveRoom()">
+                Exit
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const userId = '{{ user_id }}';
+        const userName = '{{ user_name }}';
+        const roomId = '{{ room_id }}';
+        
+        let socket;
+        let localStream;
+        let audioContext;
+        let analyser;
+        let microphone;
+        let javascriptNode;
+        let isMuted = true;
+        let isSharingScreen = false;
+        let isSpeaking = false;
+        let speakingTimeout;
+        let peers = {};
+        let fullscreenParticipant = null;
+        
+        document.addEventListener('DOMContentLoaded', function() {
+            initSocket();
+            initMedia();
+            initSpeechDetection();
+        });
+        
+        function initSocket() {
+            socket = io();
+            
+            socket.on('connect', () => {
+                socket.emit('join', { room_id: roomId, user_id: userId, user_name: userName });
+            });
+            
+            socket.on('user_joined', (data) => {
+                updateParticipantsGrid(data.participants);
+            });
+            
+            socket.on('user_left', (data) => {
+                updateParticipantsGrid(data.participants);
+                removeParticipantCard(data.user_id);
+            });
+            
+            socket.on('user_updated', (data) => {
+                updateParticipantCard(data.user_id, data);
+            });
+            
+            socket.on('user_speaking_status', (data) => {
+                updateSpeakingStatus(data.user_id, data.speaking);
+            });
+        }
+        
+        async function initMedia() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 640 },
+                        height: { ideal: 480 },
+                        frameRate: { ideal: 20 }
+                    },
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }
+                });
+                
+                addLocalVideo();
+                
+            } catch (err) {
+                alert('Media access error: ' + err.message);
+                createMockStream();
+            }
+        }
+        
+        function createMockStream() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 640;
+            canvas.height = 480;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#1a202c';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            const stream = canvas.captureStream(20);
+            
+            const audioContext = new AudioContext();
+            const oscillator = audioContext.createOscillator();
+            oscillator.frequency.value = 0;
+            const dst = oscillator.connect(audioContext.createMediaStreamDestination());
+            oscillator.start();
+            
+            const audioStream = dst.stream;
+            audioStream.getAudioTracks().forEach(track => {
+                stream.addTrack(track);
+            });
+            
+            localStream = stream;
+            addLocalVideo();
+        }
+        
+        function initSpeechDetection() {
+            if (!localStream) return;
+            
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                analyser = audioContext.createAnalyser();
+                microphone = audioContext.createMediaStreamSource(localStream);
+                javascriptNode = audioContext.createScriptProcessor(2048, 1, 1);
+                
+                analyser.smoothingTimeConstant = 0.8;
+                analyser.fftSize = 1024;
+                
+                microphone.connect(analyser);
+                analyser.connect(javascriptNode);
+                javascriptNode.connect(audioContext.destination);
+                
+                let speakingThreshold = 0.15;
+                let silenceDuration = 0;
+                let isCurrentlySpeaking = false;
+                
+                javascriptNode.onaudioprocess = function() {
+                    if (isMuted) return;
+                    
+                    const array = new Uint8Array(analyser.frequencyBinCount);
+                    analyser.getByteFrequencyData(array);
+                    
+                    let values = 0;
+                    for (let i = 0; i < array.length; i++) {
+                        values += array[i];
+                    }
+                    
+                    const average = values / array.length;
+                    const normalized = average / 255;
+                    
+                    if (normalized > speakingThreshold) {
+                        silenceDuration = 0;
+                        if (!isCurrentlySpeaking) {
+                            isCurrentlySpeaking = true;
+                            setIsSpeaking(true);
+                        }
+                    } else {
+                        silenceDuration += 0.1;
+                        if (silenceDuration > 0.5 && isCurrentlySpeaking) {
+                            isCurrentlySpeaking = false;
+                            setIsSpeaking(false);
+                        }
+                    }
+                };
+                
+            } catch (err) {
+                console.warn('Speech analysis not available');
+            }
+        }
+        
+        function setIsSpeaking(speaking) {
+            if (isSpeaking !== speaking) {
+                isSpeaking = speaking;
+                
+                const card = document.getElementById('card_' + userId);
+                if (card) {
+                    if (speaking) {
+                        card.classList.add('speaking');
+                    } else {
+                        card.classList.remove('speaking');
+                    }
+                }
+                
+                socket.emit('user_speaking', {
+                    room_id: roomId,
+                    speaking: speaking
+                });
+                
+                if (speakingTimeout) {
+                    clearTimeout(speakingTimeout);
+                }
+                
+                if (!speaking) {
+                    speakingTimeout = setTimeout(() => {
+                        const card = document.getElementById('card_' + userId);
+                        if (card) {
+                            card.classList.remove('speaking');
+                        }
+                    }, 500);
+                }
+            }
+        }
+        
+        function addLocalVideo() {
+            const grid = document.getElementById('participantsGrid');
+            
+            const card = document.createElement('div');
+            card.className = 'participant-card';
+            card.id = 'card_' + userId;
+            card.dataset.userId = userId;
+            card.onclick = () => toggleFullscreen(userId);
+            
+            if (isMuted) {
+                card.classList.add('muted');
+            }
+            
+            const videoContainer = document.createElement('div');
+            videoContainer.className = 'video-container';
+            
+            const video = document.createElement('video');
+            video.id = 'video_' + userId;
+            video.autoplay = true;
+            video.playsInline = true;
+            video.muted = true;
+            
+            if (localStream) {
+                video.srcObject = localStream;
+            }
+            
+            const speakingIndicator = document.createElement('div');
+            speakingIndicator.className = 'speaking-indicator';
+            speakingIndicator.id = 'speaking_' + userId;
+            
+            videoContainer.appendChild(video);
+            videoContainer.appendChild(speakingIndicator);
+            
+            const info = document.createElement('div');
+            info.className = 'participant-info';
+            
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'participant-name';
+            nameSpan.textContent = userName + ' (You)';
+            
+            const statusSpan = document.createElement('span');
+            statusSpan.className = 'participant-status';
+            
+            const micIcon = document.createElement('span');
+            micIcon.className = 'status-icon';
+            micIcon.id = 'micIcon_' + userId;
+            micIcon.textContent = isMuted ? 'Muted' : 'Active';
+            micIcon.classList.add(isMuted ? 'mic-muted' : 'mic-active');
+            
+            statusSpan.appendChild(micIcon);
+            
+            info.appendChild(nameSpan);
+            info.appendChild(statusSpan);
+            
+            card.appendChild(videoContainer);
+            card.appendChild(info);
+            
+            grid.appendChild(card);
+        }
+        
+        function updateParticipantsGrid(participantsData = null) {
+            if (participantsData) {
+                for (const [id, data] of Object.entries(participantsData)) {
+                    if (id !== userId && !document.getElementById('card_' + id)) {
+                        addParticipantCard(id, data.name, data);
+                    }
+                }
+            }
+        }
+        
+        function addParticipantCard(participantId, name, data = {}) {
+            const grid = document.getElementById('participantsGrid');
+            
+            if (document.getElementById('card_' + participantId)) {
+                return;
+            }
+            
+            const card = document.createElement('div');
+            card.className = 'participant-card';
+            card.id = 'card_' + participantId;
+            card.dataset.userId = participantId;
+            card.onclick = () => toggleFullscreen(participantId);
+            
+            if (data.muted) {
+                card.classList.add('muted');
+            }
+            
+            if (data.speaking) {
+                card.classList.add('speaking');
+            }
+            
+            const videoContainer = document.createElement('div');
+            videoContainer.className = 'video-container';
+            
+            const video = document.createElement('video');
+            video.id = 'video_' + participantId;
+            video.autoplay = true;
+            video.playsInline = true;
+            
+            const speakingIndicator = document.createElement('div');
+            speakingIndicator.className = 'speaking-indicator';
+            speakingIndicator.id = 'speaking_' + participantId;
+            
+            if (data.speaking) {
+                speakingIndicator.classList.add('active');
+            }
+            
+            videoContainer.appendChild(video);
+            videoContainer.appendChild(speakingIndicator);
+            
+            const info = document.createElement('div');
+            info.className = 'participant-info';
+            
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'participant-name';
+            nameSpan.textContent = name;
+            
+            const statusSpan = document.createElement('span');
+            statusSpan.className = 'participant-status';
+            
+            const micIcon = document.createElement('span');
+            micIcon.className = 'status-icon';
+            micIcon.id = 'micIcon_' + participantId;
+            micIcon.textContent = data.muted ? 'Muted' : 'Active';
+            micIcon.classList.add(data.muted ? 'mic-muted' : 'mic-active');
+            
+            statusSpan.appendChild(micIcon);
+            
+            info.appendChild(nameSpan);
+            info.appendChild(statusSpan);
+            
+            card.appendChild(videoContainer);
+            card.appendChild(info);
+            
+            grid.appendChild(card);
+        }
+        
+        function removeParticipantCard(participantId) {
+            const card = document.getElementById('card_' + participantId);
+            if (card) {
+                card.remove();
+            }
+        }
+        
+        function updateParticipantCard(participantId, data) {
+            const card = document.getElementById('card_' + participantId);
+            if (!card) return;
+            
+            if (data.muted !== undefined) {
+                const micIcon = document.getElementById('micIcon_' + participantId);
+                if (micIcon) {
+                    micIcon.textContent = data.muted ? 'Muted' : 'Active';
+                    micIcon.className = 'status-icon ' + (data.muted ? 'mic-muted' : 'mic-active');
+                }
+                
+                if (data.muted) {
+                    card.classList.add('muted');
+                } else {
+                    card.classList.remove('muted');
+                }
+            }
+        }
+        
+        function updateSpeakingStatus(participantId, speaking) {
+            const card = document.getElementById('card_' + participantId);
+            const indicator = document.getElementById('speaking_' + participantId);
+            
+            if (card && indicator) {
+                if (speaking) {
+                    card.classList.add('speaking');
+                    indicator.classList.add('active');
+                } else {
+                    card.classList.remove('speaking');
+                    indicator.classList.remove('active');
+                }
+            }
+        }
+        
+        function toggleMute() {
+            isMuted = !isMuted;
+            
+            if (localStream) {
+                localStream.getAudioTracks().forEach(track => {
+                    track.enabled = !isMuted;
+                });
+            }
+            
+            const btn = document.getElementById('muteBtn');
+            const icon = document.getElementById('muteIcon');
+            const text = document.getElementById('muteText');
+            const card = document.getElementById('card_' + userId);
+            const micIcon = document.getElementById('micIcon_' + userId);
+            
+            if (isMuted) {
+                btn.classList.remove('active');
+                icon.textContent = 'Mic';
+                text.textContent = 'Enable Mic';
+                if (card) card.classList.add('muted');
+                if (micIcon) {
+                    micIcon.textContent = 'Muted';
+                    micIcon.className = 'status-icon mic-muted';
+                }
+                setIsSpeaking(false);
+            } else {
+                btn.classList.add('active');
+                icon.textContent = 'Mute';
+                text.textContent = 'Disable Mic';
+                if (card) card.classList.remove('muted');
+                if (micIcon) {
+                    micIcon.textContent = 'Active';
+                    micIcon.className = 'status-icon mic-active';
+                }
+            }
+            
+            socket.emit('toggle_mute', {
+                room_id: roomId,
+                muted: isMuted
+            });
+        }
+        
+        function toggleScreenShare() {
+            isSharingScreen = !isSharingScreen;
+            const btn = document.getElementById('screenBtn');
+            const icon = document.getElementById('screenIcon');
+            const text = document.getElementById('screenText');
+            
+            if (isSharingScreen) {
+                btn.classList.add('active');
+                icon.textContent = 'Stop';
+                text.textContent = 'Stop Share';
+                startScreenShare();
+            } else {
+                btn.classList.remove('active');
+                icon.textContent = 'Screen';
+                text.textContent = 'Share Screen';
+                stopScreenShare();
+            }
+            
+            socket.emit('toggle_screen_share', {
+                room_id: roomId,
+                sharing: isSharingScreen
+            });
+        }
+        
+        async function startScreenShare() {
+            try {
+                const screenStream = await navigator.mediaDevices.getDisplayMedia({
+                    video: true,
+                    audio: false
+                });
+                
+                screenStream.getVideoTracks()[0].onended = function() {
+                    if (isSharingScreen) {
+                        toggleScreenShare();
+                    }
+                };
+                
+            } catch (err) {
+                console.error('Screen share error:', err);
+                isSharingScreen = false;
+                document.getElementById('screenBtn').classList.remove('active');
+            }
+        }
+        
+        function stopScreenShare() {
+        }
+        
+        function leaveRoom() {
+            if (confirm('Leave room?')) {
+                socket.emit('leave', { room_id: roomId });
+                
+                if (localStream) {
+                    localStream.getTracks().forEach(track => track.stop());
+                }
+                
+                if (audioContext) {
+                    audioContext.close();
+                }
+                
+                window.location.href = '/';
+            }
+        }
+        
+        function copyRoomId() {
+            navigator.clipboard.writeText(roomId)
+                .then(() => alert('Room ID copied'))
+                .catch(err => console.error('Copy error:', err));
+        }
+        
+        function toggleFullscreen(participantId) {
+            const card = document.getElementById('card_' + participantId);
+            
+            if (fullscreenParticipant === participantId) {
+                card.classList.remove('fullscreen');
+                fullscreenParticipant = null;
+            } else {
+                if (fullscreenParticipant) {
+                    document.getElementById('card_' + fullscreenParticipant).classList.remove('fullscreen');
+                }
+                card.classList.add('fullscreen');
+                fullscreenParticipant = participantId;
+            }
+        }
+    </script>
+</body>
+</html>
